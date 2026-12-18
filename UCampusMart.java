@@ -70,6 +70,7 @@ public final class UCampusMart {
                     8. Remove a listing
                     9. My profile & password
                     10. Logout
+                    11. Admin Dashboard
                     0. Exit
                     """);
             try {
@@ -87,8 +88,9 @@ public final class UCampusMart {
                         System.out.println("Logged out of @" + student + ".");
                         currentUser = authenticate();
                     }
+                    case "11" -> actions.openAdminDashboard();
                     case "0" -> currentUser = null;
-                    default -> System.out.println("Choose a number from 0 to 10.");
+                    default -> System.out.println("Choose a number from 0 to 11.");
                 }
             } catch (IllegalArgumentException exception) {
                 System.out.println(exception.getMessage());
@@ -106,6 +108,7 @@ public final class UCampusMart {
                     === Account Access ===
                     1. Login
                     2. Register new student
+                    3. Admin Dashboard
                     0. Exit
                     """);
             try {
@@ -116,10 +119,11 @@ public final class UCampusMart {
                     case "2" -> {
                         return actions.register();
                     }
+                    case "3" -> actions.openAdminDashboard();
                     case "0" -> {
                         return null;
                     }
-                    default -> System.out.println("Choose 1 to login, 2 to register, or 0 to exit.");
+                    default -> System.out.println("Choose 1 to login, 2 to register, 3 for Admin Dashboard, or 0 to exit.");
                 }
             } catch (IllegalArgumentException exception) {
                 System.out.println(exception.getMessage());

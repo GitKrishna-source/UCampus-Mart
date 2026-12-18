@@ -23,11 +23,7 @@ final class MarketplaceMenuActions {
         String handle = console.prompt("Choose student handle (1-24 letters/numbers/_/-) > ");
         String fullName = console.prompt("Full name > ");
         String email = console.prompt("Campus email > ");
-        String password = console.promptPassword("Password (min 6 characters) > ");
-        String confirm = console.promptPassword("Confirm password > ");
-        if (!password.equals(confirm)) {
-            throw new IllegalArgumentException("Passwords do not match.");
-        }
+        String password = readConfirmedPassword("Password (min 6 characters) > ", "Confirm password > ");
         User user = store.update(marketplace -> marketplace.registerUser(handle, fullName, email, password));
         System.out.printf("Account created! Logged in as %s (@%s).%n", user.fullName(), user.handle());
         return user;
@@ -41,15 +37,71 @@ final class MarketplaceMenuActions {
             return latest;
         }
         String currentPassword = console.promptPassword("Current password > ");
-        String newPassword = console.promptPassword("New password (min 6 characters) > ");
-        String confirm = console.promptPassword("Confirm new password > ");
-        if (!newPassword.equals(confirm)) {
-            throw new IllegalArgumentException("New passwords do not match.");
-        }
+        String newPassword = readConfirmedPassword("New password (min 6 characters) > ", "Confirm new password > ");
         User updated = store.update(marketplace ->
                 marketplace.changePassword(latest.handle(), currentPassword, newPassword));
         System.out.println("Password updated successfully.");
         return updated;
+    }
+
+    void openAdminDashboard() throws IOException {
+        if (!store.load().hasAdminPassword()) {
+            System.out.println("\nNo Admin password is set yet. Create the Admin password to protect this dashboard.");
+            String initialPassword = readConfirmedPassword(
+                    "Set Admin password (min 6 characters) > ",
+                    "Confirm Admin password > ");
+            store.update(marketplace -> {
+                marketplace.setInitialAdminPassword(initialPassword);
+                return null;
+            });
+            System.out.println("Admin password saved. Entering Admin Dashboard...");
+        } else {
+            String password = console.promptPassword("Enter Admin password > ");
+            store.load().verifyAdminPassword(password);
+        }
+
+        console.printAnalyticsDashboard(store.loadAnalytics());
+        boolean staying = true;
+        while (staying) {
+            System.out.print("""
+
+                    --- Admin Dashboard ---
+                    1. Refresh Analytics Dashboard
+                    2. Change Admin Password
+                    0. Back
+                    """);
+            try {
+                switch (console.prompt("Choose an option > ")) {
+                    case "1" -> console.printAnalyticsDashboard(store.loadAnalytics());
+                    case "2" -> changeAdminPassword();
+                    case "0" -> staying = false;
+                    default -> System.out.println("Choose 1, 2, or 0.");
+                }
+            } catch (IllegalArgumentException exception) {
+                System.out.println(exception.getMessage());
+            }
+        }
+    }
+
+    private void changeAdminPassword() throws IOException {
+        String currentPassword = console.promptPassword("Current Admin password > ");
+        String newPassword = readConfirmedPassword(
+                "New Admin password (min 6 characters) > ",
+                "Confirm new Admin password > ");
+        store.update(marketplace -> {
+            marketplace.changeAdminPassword(currentPassword, newPassword);
+            return null;
+        });
+        System.out.println("Admin password updated successfully.");
+    }
+
+    private String readConfirmedPassword(String firstPrompt, String confirmPrompt) {
+        String password = console.promptPassword(firstPrompt);
+        String confirm = console.promptPassword(confirmPrompt);
+        if (!password.equals(confirm)) {
+            throw new IllegalArgumentException("Passwords do not match.");
+        }
+        return password;
     }
 
     void browse() throws IOException {

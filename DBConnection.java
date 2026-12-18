@@ -8,6 +8,7 @@ import java.sql.Types;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -51,14 +52,21 @@ final class DBConnection extends MarketplaceStore {
     }
 
     @Override
+    MarketplaceAnalytics loadAnalytics() throws IOException {
+        return inTransaction(DBConnection::queryAnalytics);
+    }
+
+    @Override
     <T> T update(Function<Marketplace, T> change) throws IOException {
         return inTransaction(connection -> {
             lockMarketplace(connection);
             Marketplace marketplace = readMarketplace(connection);
+            Marketplace.AdminCredential originalAdmin = marketplace.adminCredential();
             Set<User> originalUsers = Set.copyOf(marketplace.allUsers());
             Set<Listing> originalListings = Set.copyOf(marketplace.allListings());
             Set<Marketplace.Offer> originalOffers = Set.copyOf(marketplace.allOffers());
             T result = change.apply(marketplace);
+            saveAdminCredential(connection, marketplace.adminCredential(), originalAdmin);
             saveUsers(connection, marketplace.allUsers(), originalUsers);
             saveListings(connection, marketplace.allListings(), originalListings);
             saveOffers(connection, marketplace.allOffers(), originalOffers);
@@ -103,10 +111,155 @@ final class DBConnection extends MarketplaceStore {
 
     private static Marketplace readMarketplace(Connection connection) throws SQLException {
         try {
-            return new Marketplace(readUsers(connection), readListings(connection), readOffers(connection));
+            return new Marketplace(
+                    readUsers(connection),
+                    readListings(connection),
+                    readOffers(connection),
+                    readAdminCredential(connection));
         } catch (IllegalArgumentException exception) {
             throw new SQLException("Invalid marketplace data. " + exception.getMessage(), exception);
         }
+    }
+
+    private static Marketplace.AdminCredential readAdminCredential(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("""
+                     SELECT password_hash, password_salt, updated_at
+                     FROM admin_settings WHERE id = 1
+                     """)) {
+            if (!rows.next()) {
+                return null;
+            }
+            Timestamp updatedAt = rows.getTimestamp("updated_at");
+            return new Marketplace.AdminCredential(
+                    rows.getString("password_hash"),
+                    rows.getString("password_salt"),
+                    updatedAt == null ? Instant.EPOCH : updatedAt.toInstant());
+        }
+    }
+
+    private static MarketplaceAnalytics queryAnalytics(Connection connection) throws SQLException {
+        int totalUsers = querySingleInt(connection, "SELECT COUNT(*) FROM users");
+
+        int totalListings = 0;
+        int available = 0;
+        int sold = 0;
+        int exchanged = 0;
+        int removed = 0;
+        BigDecimal completedGmv = BigDecimal.ZERO;
+        BigDecimal activeValue = BigDecimal.ZERO;
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("""
+                     SELECT
+                         COUNT(*) AS total_listings,
+                         COALESCE(SUM(CASE WHEN status = 'AVAILABLE' THEN 1 ELSE 0 END), 0) AS available_count,
+                         COALESCE(SUM(CASE WHEN status = 'SOLD' THEN 1 ELSE 0 END), 0) AS sold_count,
+                         COALESCE(SUM(CASE WHEN status = 'EXCHANGED' THEN 1 ELSE 0 END), 0) AS exchanged_count,
+                         COALESCE(SUM(CASE WHEN status = 'REMOVED' THEN 1 ELSE 0 END), 0) AS removed_count,
+                         COALESCE(SUM(CASE WHEN status = 'SOLD' AND price IS NOT NULL
+                             THEN CAST(price AS DECIMAL(15,2)) ELSE 0 END), 0.00) AS completed_gmv,
+                         COALESCE(SUM(CASE WHEN status = 'AVAILABLE' AND price IS NOT NULL
+                             THEN CAST(price AS DECIMAL(15,2)) ELSE 0 END), 0.00) AS active_value
+                     FROM listings
+                     """)) {
+            if (rows.next()) {
+                totalListings = rows.getInt("total_listings");
+                available = rows.getInt("available_count");
+                sold = rows.getInt("sold_count");
+                exchanged = rows.getInt("exchanged_count");
+                removed = rows.getInt("removed_count");
+                completedGmv = rows.getBigDecimal("completed_gmv");
+                activeValue = rows.getBigDecimal("active_value");
+            }
+        }
+
+        int totalOffers = 0;
+        int pendingOffers = 0;
+        int acceptedOffers = 0;
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("""
+                     SELECT
+                         COUNT(*) AS total_offers,
+                         COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_count,
+                         COALESCE(SUM(CASE WHEN status = 'ACCEPTED' THEN 1 ELSE 0 END), 0) AS accepted_count
+                     FROM offers
+                     """)) {
+            if (rows.next()) {
+                totalOffers = rows.getInt("total_offers");
+                pendingOffers = rows.getInt("pending_count");
+                acceptedOffers = rows.getInt("accepted_count");
+            }
+        }
+
+        List<MarketplaceAnalytics.CategoryMetric> topCategories = new ArrayList<>();
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("""
+                     SELECT category, COUNT(*) AS listing_count
+                     FROM listings
+                     GROUP BY category
+                     ORDER BY listing_count DESC, category ASC
+                     LIMIT 3
+                     """)) {
+            while (rows.next()) {
+                topCategories.add(new MarketplaceAnalytics.CategoryMetric(
+                        rows.getString("category"),
+                        rows.getInt("listing_count")));
+            }
+        }
+
+        List<MarketplaceAnalytics.LeaderboardEntry> topSellers = queryLeaderboard(connection, """
+                SELECT
+                    owner AS handle,
+                    COUNT(*) AS deal_count,
+                    COALESCE(SUM(CASE WHEN status = 'SOLD' AND price IS NOT NULL
+                        THEN CAST(price AS DECIMAL(15,2)) ELSE 0 END), 0.00) AS total_volume
+                FROM listings
+                WHERE status IN ('SOLD', 'EXCHANGED')
+                GROUP BY owner
+                ORDER BY deal_count DESC, total_volume DESC, owner ASC
+                LIMIT 5
+                """);
+
+        List<MarketplaceAnalytics.LeaderboardEntry> topBuyers = queryLeaderboard(connection, """
+                SELECT
+                    o.requester AS handle,
+                    COUNT(*) AS deal_count,
+                    COALESCE(SUM(CASE WHEN o.offered_id IS NULL AND l.price IS NOT NULL
+                        THEN CAST(l.price AS DECIMAL(15,2)) ELSE 0 END), 0.00) AS total_volume
+                FROM offers o
+                JOIN listings l ON l.id = o.target_id
+                WHERE o.status = 'ACCEPTED'
+                GROUP BY o.requester
+                ORDER BY deal_count DESC, total_volume DESC, o.requester ASC
+                LIMIT 5
+                """);
+
+        var summary = new MarketplaceAnalytics.ListingSummary(
+                totalUsers, totalListings, available, sold, exchanged, removed,
+                completedGmv, activeValue, totalOffers, pendingOffers, acceptedOffers);
+        return new MarketplaceAnalytics(summary, List.copyOf(topCategories), topSellers, topBuyers);
+    }
+
+    private static int querySingleInt(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery(sql)) {
+            return rows.next() ? rows.getInt(1) : 0;
+        }
+    }
+
+    private static List<MarketplaceAnalytics.LeaderboardEntry> queryLeaderboard(Connection connection, String sql)
+            throws SQLException {
+        List<MarketplaceAnalytics.LeaderboardEntry> entries = new ArrayList<>();
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery(sql)) {
+            while (rows.next()) {
+                entries.add(new MarketplaceAnalytics.LeaderboardEntry(
+                        rows.getString("handle"),
+                        rows.getInt("deal_count"),
+                        rows.getBigDecimal("total_volume")));
+            }
+        }
+        return List.copyOf(entries);
     }
 
     private static List<User> readUsers(Connection connection) throws SQLException {
@@ -160,6 +313,32 @@ final class DBConnection extends MarketplaceStore {
             }
         }
         return offers;
+    }
+
+    private static void saveAdminCredential(
+            Connection connection,
+            Marketplace.AdminCredential current,
+            Marketplace.AdminCredential original) throws SQLException {
+        if (current == null || Objects.equals(current, original)) {
+            return;
+        }
+        try (var statement = connection.prepareStatement("""
+                INSERT INTO admin_settings (id, password_hash, password_salt, updated_at)
+                VALUES (1, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    password_hash = ?,
+                    password_salt = ?,
+                    updated_at = ?
+                """)) {
+            Timestamp updatedAt = Timestamp.from(current.updatedAt());
+            statement.setString(1, current.passwordHash());
+            statement.setString(2, current.passwordSalt());
+            statement.setTimestamp(3, updatedAt);
+            statement.setString(4, current.passwordHash());
+            statement.setString(5, current.passwordSalt());
+            statement.setTimestamp(6, updatedAt);
+            statement.executeUpdate();
+        }
     }
 
     private static void saveUsers(Connection connection, List<User> users, Set<User> original)

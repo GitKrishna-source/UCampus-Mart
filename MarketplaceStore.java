@@ -19,6 +19,8 @@ abstract class MarketplaceStore {
 
     abstract Marketplace load() throws IOException;
 
+    abstract MarketplaceAnalytics loadAnalytics() throws IOException;
+
     abstract <T> T update(Function<Marketplace, T> change) throws IOException;
 
     private static final class FileStore extends MarketplaceStore {
@@ -44,13 +46,19 @@ abstract class MarketplaceStore {
                 if (!VERSION.equals(required(data, "version"))) {
                     throw new IllegalArgumentException("Unsupported data format version.");
                 }
-                return new Marketplace(readUsers(data), readListings(data), readOffers(data));
+                return new Marketplace(readUsers(data), readListings(data), readOffers(data),
+                        readAdminCredential(data));
             } catch (NoSuchFileException exception) {
                 return new Marketplace();
             } catch (IllegalArgumentException exception) {
                 throw new IOException("Invalid marketplace data in " + dataFile + ". " + exception.getMessage(),
                         exception);
             }
+        }
+
+        @Override
+        MarketplaceAnalytics loadAnalytics() throws IOException {
+            return MarketplaceAnalytics.fromMarketplace(load());
         }
 
         @Override
@@ -75,6 +83,7 @@ abstract class MarketplaceStore {
         private void save(Marketplace marketplace) throws IOException {
             Properties data = new Properties();
             data.setProperty("version", VERSION);
+            writeAdminCredential(data, marketplace.adminCredential());
             writeUsers(data, marketplace.allUsers());
             writeListings(data, marketplace.allListings());
             writeOffers(data, marketplace.allOffers());
@@ -87,6 +96,15 @@ abstract class MarketplaceStore {
             } finally {
                 Files.deleteIfExists(temporary);
             }
+        }
+
+        private static void writeAdminCredential(Properties data, Marketplace.AdminCredential admin) {
+            if (admin == null) {
+                return;
+            }
+            data.setProperty("admin.passwordHash", admin.passwordHash());
+            data.setProperty("admin.passwordSalt", admin.passwordSalt());
+            data.setProperty("admin.updatedAt", admin.updatedAt().toString());
         }
 
         private static void writeUsers(Properties data, List<User> users) {
@@ -136,6 +154,17 @@ abstract class MarketplaceStore {
                     data.setProperty(key + "offeredId", Integer.toString(offer.offeredId()));
                 }
             }
+        }
+
+        private static Marketplace.AdminCredential readAdminCredential(Properties data) {
+            String hash = data.getProperty("admin.passwordHash");
+            if (hash == null) {
+                return null;
+            }
+            return new Marketplace.AdminCredential(
+                    hash,
+                    required(data, "admin.passwordSalt"),
+                    Instant.parse(required(data, "admin.updatedAt")));
         }
 
         private static List<User> readUsers(Properties data) {

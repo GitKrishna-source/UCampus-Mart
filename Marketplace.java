@@ -35,20 +35,37 @@ public final class Marketplace {
         }
     }
 
+    public record AdminCredential(String passwordHash, String passwordSalt, Instant updatedAt) {
+        public AdminCredential {
+            passwordHash = Listing.required(passwordHash, "Admin password hash");
+            passwordSalt = Listing.required(passwordSalt, "Admin password salt");
+            if (updatedAt == null) {
+                throw new IllegalArgumentException("Admin password update time is required.");
+            }
+        }
+    }
+
     private final Map<String, User> users = new LinkedHashMap<>();
     private final Map<Integer, Listing> listings = new LinkedHashMap<>();
     private final MarketplaceOffers offers;
+    private AdminCredential adminCredential;
     private int lastListingId;
 
     public Marketplace() {
-        this(List.of(), List.of(), List.of());
+        this(List.of(), List.of(), List.of(), null);
     }
 
     Marketplace(List<Listing> savedListings, List<Offer> savedOffers) {
-        this(List.of(), savedListings, savedOffers);
+        this(List.of(), savedListings, savedOffers, null);
     }
 
     Marketplace(List<User> savedUsers, List<Listing> savedListings, List<Offer> savedOffers) {
+        this(savedUsers, savedListings, savedOffers, null);
+    }
+
+    Marketplace(List<User> savedUsers, List<Listing> savedListings, List<Offer> savedOffers,
+            AdminCredential adminCredential) {
+        this.adminCredential = adminCredential;
         for (User user : savedUsers) {
             if (users.putIfAbsent(user.handle(), user) != null) {
                 throw new IllegalArgumentException("Duplicate user handle '" + user.handle() + "'.");
@@ -206,6 +223,46 @@ public final class Marketplace {
             throw new IllegalArgumentException("Listing #" + id + " is no longer available.");
         }
         return listing;
+    }
+
+    public synchronized boolean hasAdminPassword() {
+        return adminCredential != null;
+    }
+
+    public synchronized void setInitialAdminPassword(String rawPassword) {
+        if (adminCredential != null) {
+            throw new IllegalArgumentException("Admin password is already set. Use Change Admin Password instead.");
+        }
+        adminCredential = createAdminCredential(rawPassword);
+    }
+
+    public synchronized void verifyAdminPassword(String rawPassword) {
+        if (adminCredential == null) {
+            throw new IllegalArgumentException("Admin password has not been configured yet.");
+        }
+        if (rawPassword == null || rawPassword.isBlank()
+                || !PasswordHasher.verify(rawPassword, adminCredential.passwordHash(), adminCredential.passwordSalt())) {
+            throw new IllegalArgumentException("Invalid admin password.");
+        }
+    }
+
+    public synchronized void changeAdminPassword(String currentRawPassword, String newRawPassword) {
+        verifyAdminPassword(currentRawPassword);
+        if (currentRawPassword.equals(newRawPassword)) {
+            throw new IllegalArgumentException("New admin password must be different from the current password.");
+        }
+        adminCredential = createAdminCredential(newRawPassword);
+    }
+
+    private static AdminCredential createAdminCredential(String rawPassword) {
+        PasswordHasher.validateRawPassword(rawPassword);
+        String salt = PasswordHasher.generateSalt();
+        String hash = PasswordHasher.hash(rawPassword, salt);
+        return new AdminCredential(hash, salt, Instant.now().truncatedTo(ChronoUnit.SECONDS));
+    }
+
+    synchronized AdminCredential adminCredential() {
+        return adminCredential;
     }
 
     synchronized List<User> allUsers() {
