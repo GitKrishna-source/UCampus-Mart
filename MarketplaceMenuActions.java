@@ -30,8 +30,12 @@ final class MarketplaceMenuActions {
     }
 
     User showProfile(User currentUser) throws IOException {
-        User latest = store.load().user(currentUser.handle());
-        console.printUserProfile(latest);
+        Marketplace current = store.load();
+        User latest = current.user(currentUser.handle());
+        console.printUserProfile(latest, current);
+        console.printReviews(latest.handle(),
+                current.trustScoreFor(latest.handle()),
+                current.reviewsFor(latest.handle()));
         String choice = console.prompt("Change password? (1. Yes  0. Back) > ");
         if (!choice.equals("1")) {
             return latest;
@@ -106,7 +110,9 @@ final class MarketplaceMenuActions {
 
     void browse() throws IOException {
         String query = console.prompt("Search by name or category (blank for all) > ");
-        console.showListings(store.load().searchAvailable(query), "No available listings match your search.");
+        Marketplace marketplace = store.load();
+        console.showListings(marketplace, marketplace.searchAvailable(query),
+                "No available listings match your search.");
     }
 
     void postListing(String student) throws IOException {
@@ -127,14 +133,15 @@ final class MarketplaceMenuActions {
     }
 
     void requestPurchase(String student) throws IOException {
-        List<Listing> forSale = store.load().searchAvailable("").stream()
+        Marketplace current = store.load();
+        List<Listing> forSale = current.searchAvailable("").stream()
                 .filter(listing -> listing.mode().allowsSale() && !listing.owner().equals(student))
                 .toList();
         if (forSale.isEmpty()) {
             System.out.println("There are no items for you to buy right now.");
             return;
         }
-        forSale.forEach(console::printListing);
+        forSale.forEach(listing -> console.printListing(current, listing));
         int id = console.readPositiveInt("Listing ID to buy");
         Marketplace.Offer offer = store.update(marketplace -> marketplace.requestPurchase(student, id));
         System.out.printf("Purchase request #%d sent. Check My offers for the owner's decision.%n", offer.id());
@@ -157,28 +164,30 @@ final class MarketplaceMenuActions {
             return;
         }
         System.out.println("Items available to request");
-        targets.forEach(console::printListing);
+        targets.forEach(listing -> console.printListing(marketplace, listing));
         int requested = console.readPositiveInt("Listing ID you want");
         System.out.println("Your items available to offer");
-        mine.forEach(console::printListing);
+        mine.forEach(listing -> console.printListing(marketplace, listing));
         int offered = console.readPositiveInt("Listing ID you are offering");
         Marketplace.Offer offer = store.update(current -> current.proposeExchange(student, requested, offered));
         System.out.printf("Exchange offer #%d sent. Check My offers for the owner's decision.%n", offer.id());
     }
 
     void showMyListings(String student) throws IOException {
-        console.showListings(store.load().listingsByOwner(student), "You have no listings yet.");
+        Marketplace marketplace = store.load();
+        console.showListings(marketplace, marketplace.listingsByOwner(student), "You have no listings yet.");
     }
 
     void removeListing(String student) throws IOException {
-        List<Listing> available = store.load().listingsByOwner(student).stream()
+        Marketplace current = store.load();
+        List<Listing> available = current.listingsByOwner(student).stream()
                 .filter(Listing::isAvailable)
                 .toList();
         if (available.isEmpty()) {
             System.out.println("You have no available listings to remove.");
             return;
         }
-        available.forEach(console::printListing);
+        available.forEach(listing -> console.printListing(current, listing));
         int id = console.readPositiveInt("Listing ID to remove");
         Listing removed = store.update(marketplace -> marketplace.removeListing(student, id));
         System.out.printf("Removed listing #%d for %s.%n", removed.id(), removed.title());
@@ -217,6 +226,35 @@ final class MarketplaceMenuActions {
         System.out.printf("Offer #%d %s.%n", offer.id(), accept ? "accepted" : "declined");
         if (accept) {
             System.out.println("Arrange pickup and any payment directly with " + offer.requester() + ".");
+            System.out.println("Deal completed! You and " + offer.requester()
+                    + " can now rate each other from 'Rate a completed deal'.");
         }
+    }
+
+    void rateCompletedDeal(String student) throws IOException {
+        Marketplace marketplace = store.load();
+        List<Marketplace.Offer> pendingReviews = marketplace.reviewableOffersFor(student);
+        if (pendingReviews.isEmpty()) {
+            System.out.println("You have no completed deals left to rate.");
+            return;
+        }
+        System.out.printf("Completed deals awaiting your rating (%d):%n", pendingReviews.size());
+        pendingReviews.forEach(offer -> console.printOffer(student, marketplace, offer));
+        int offerId = console.readPositiveInt("Offer ID to rate");
+        int rating = console.readPositiveInt("Rating (1 to 5 stars)");
+        String comment = console.prompt("Short review comment > ");
+        Review review = store.update(current -> current.submitReview(student, offerId, rating, comment));
+        Marketplace updated = store.load();
+        System.out.printf("Submitted %d-star review for @%s. Updated trust score: %s%n",
+                review.rating(),
+                review.reviewee(),
+                ConsoleInputOutput.formatSellerTrust(updated, review.reviewee()));
+    }
+
+    void viewSellerReviews() throws IOException {
+        String handle = Marketplace.studentHandle(console.prompt("Enter student handle to inspect > "));
+        Marketplace marketplace = store.load();
+        marketplace.user(handle);
+        console.printReviews(handle, marketplace.trustScoreFor(handle), marketplace.reviewsFor(handle));
     }
 }

@@ -13,21 +13,37 @@ public final class UCampusMart {
     }
 
     public static void main(String[] args) {
-        if (args.length > 1) {
-            System.err.println("Usage: java UCampusMart [data-file | --mysql]");
-            System.exit(2);
-        }
-        if (args.length == 1 && (args[0].equals("--help") || args[0].equals("-h"))) {
-            System.out.println("Usage: java UCampusMart [data-file | --mysql]");
-            System.out.println("The default file is .ucampus-mart/marketplace.properties in your home directory.");
-            System.out.println("Use --mysql for local MySQL. The default user is root and the app prompts for a password.");
-            return;
+        boolean seedDemo = false;
+        String storeArg = null;
+        for (String arg : args) {
+            if (arg.equals("--help") || arg.equals("-h")) {
+                System.out.println("Usage: java UCampusMart [data-file | --mysql] [--seed-demo]");
+                System.out.println("The default file is .ucampus-mart/marketplace.properties in your home directory.");
+                System.out.println("Use --mysql for local MySQL. The default user is root and the app prompts for a password.");
+                System.out.println("Use --seed-demo to populate sample users, listings, offers, and reviews.");
+                return;
+            }
+            if (arg.equals("--seed-demo")) {
+                seedDemo = true;
+            } else if (storeArg == null) {
+                storeArg = arg;
+            } else {
+                System.err.println("Usage: java UCampusMart [data-file | --mysql] [--seed-demo]");
+                System.exit(2);
+            }
         }
 
+        String[] storeArgs = storeArg == null ? new String[0] : new String[]{storeArg};
         var terminal = System.console();
         try (Scanner input = terminal == null ? new Scanner(System.in) : new Scanner(terminal.reader())) {
             ConsoleInputOutput console = new ConsoleInputOutput(input, terminal);
-            new UCampusMart(selectStore(args, console), console).run();
+            MarketplaceStore store = selectStore(storeArgs, console);
+            if (seedDemo) {
+                System.out.println(DemoDataSeeder.seed(store));
+                System.out.println("Demo student password: " + DemoDataSeeder.DEMO_USER_PASSWORD
+                        + " | Demo admin password: " + DemoDataSeeder.DEMO_ADMIN_PASSWORD);
+            }
+            new UCampusMart(store, console).run();
         } catch (IllegalArgumentException exception) {
             System.err.println(exception.getMessage());
             System.exit(2);
@@ -60,21 +76,17 @@ public final class UCampusMart {
             System.out.printf("%n--- Logged in as: %s (@%s) [%s] ---%n",
                     currentUser.fullName(), student, currentUser.role());
             System.out.print("""
-                    1. Browse or search listings
-                    2. Post a listing
-                    3. Request a purchase
-                    4. Propose an exchange
-                    5. My listings
-                    6. My offers
-                    7. Review incoming offers
-                    8. Remove a listing
-                    9. My profile & password
-                    10. Logout
-                    11. Admin Dashboard
-                    0. Exit
+                     1. Browse/search listings     8. Rate a completed deal
+                     2. Post a listing             9. View seller reviews
+                     3. Request a purchase        10. Remove a listing
+                     4. Propose an exchange       11. My profile & password
+                     5. My listings               12. Logout
+                     6. My offers                 13. Admin Dashboard
+                     7. Review incoming offers     0. Exit
                     """);
             try {
-                switch (console.prompt("Choose an option > ")) {
+                String choice = console.prompt("Choose an option > ");
+                switch (choice) {
                     case "1" -> actions.browse();
                     case "2" -> actions.postListing(student);
                     case "3" -> actions.requestPurchase(student);
@@ -82,20 +94,27 @@ public final class UCampusMart {
                     case "5" -> actions.showMyListings(student);
                     case "6" -> actions.showMyOffers(student);
                     case "7" -> actions.reviewOffers(student);
-                    case "8" -> actions.removeListing(student);
-                    case "9" -> currentUser = actions.showProfile(currentUser);
-                    case "10" -> {
+                    case "8" -> actions.rateCompletedDeal(student);
+                    case "9" -> actions.viewSellerReviews();
+                    case "10" -> actions.removeListing(student);
+                    case "11" -> currentUser = actions.showProfile(currentUser);
+                    case "12" -> {
                         System.out.println("Logged out of @" + student + ".");
                         currentUser = authenticate();
                     }
-                    case "11" -> actions.openAdminDashboard();
+                    case "13" -> actions.openAdminDashboard();
                     case "0" -> currentUser = null;
-                    default -> System.out.println("Choose a number from 0 to 11.");
+                    default -> System.out.println("Choose a number from 0 to 13.");
+                }
+                if (currentUser != null && !choice.equals("12") && !choice.equals("13") && !choice.equals("0")) {
+                    console.pause();
                 }
             } catch (IllegalArgumentException exception) {
                 System.out.println(exception.getMessage());
+                console.pause();
             } catch (IOException exception) {
                 System.out.println("Could not access marketplace data. " + exception.getMessage());
+                console.pause();
             }
         }
         System.out.println("Goodbye.");

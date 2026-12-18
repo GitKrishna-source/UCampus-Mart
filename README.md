@@ -120,8 +120,7 @@ MySQL uses its own listings and offers tables. To open data you previously saved
 - Exchange-only listings cannot have a sale price.
 - Students cannot send offers for their own listings.
 - Only available listings can be included in new offers.
-- While a purchase request is pending, the app rejects additional purchase requests for that listing. Declining the request frees the listing for another buyer. Accepting it marks the listing as sold.
-- Owners can still review competing requests saved by earlier versions. New purchase requests are rejected while any of those requests are pending.
+- Multiple students can submit purchase or exchange offers on the same available listing (one pending identical request per student). Accepting an offer marks the listing as sold or exchanged and automatically marks all competing pending offers as item unavailable.
 
 ## Data Storage
 

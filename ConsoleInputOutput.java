@@ -1,6 +1,7 @@
 import java.io.Console;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.Scanner;
 
@@ -17,16 +18,16 @@ final class ConsoleInputOutput {
         return promptPassword("MySQL password (press Enter if blank) > ");
     }
 
-    void showListings(List<Listing> listings, String emptyMessage) {
+    void showListings(Marketplace marketplace, List<Listing> listings, String emptyMessage) {
         if (listings.isEmpty()) {
             System.out.println(emptyMessage);
             return;
         }
         System.out.printf("Total listings (%d):%n", listings.size());
-        listings.forEach(this::printListing);
+        listings.forEach(listing -> printListing(marketplace, listing));
     }
 
-    void printListing(Listing listing) {
+    void printListing(Marketplace marketplace, Listing listing) {
         String terms = switch (listing.mode()) {
             case SALE -> formatPrice(listing);
             case EXCHANGE -> "Exchange only";
@@ -40,7 +41,23 @@ final class ConsoleInputOutput {
         };
         System.out.printf("#%d %s | %s | %s | %d months old | %s | %s | %s%n",
                 listing.id(), listing.title(), listing.category(), listing.condition(),
-                listing.ageMonths(), terms, status, listing.owner());
+                listing.ageMonths(), terms, status, formatSellerTrust(marketplace, listing.owner()));
+    }
+
+    static String formatSellerTrust(Marketplace marketplace, String handle) {
+        Review.TrustScore score = marketplace.trustScoreFor(handle);
+        String dealsText = score.completedDeals() + (score.completedDeals() == 1 ? " deal" : " deals");
+        if (score.reviewCount() == 0) {
+            return score.completedDeals() == 0
+                    ? handle + " (New seller)"
+                    : handle + " (No reviews, " + dealsText + ")";
+        }
+        return String.format(Locale.ROOT, "%s * %.1f (%d %s, %s)",
+                handle,
+                score.averageRating(),
+                score.reviewCount(),
+                score.reviewCount() == 1 ? "review" : "reviews",
+                dealsText);
     }
 
     void printOffer(String student, Marketplace marketplace, Marketplace.Offer offer) {
@@ -90,13 +107,34 @@ final class ConsoleInputOutput {
         return new BigDecimal(amount);
     }
 
-    void printUserProfile(User user) {
+    void printUserProfile(User user, Marketplace marketplace) {
         System.out.println("\n--- My Profile ---");
-        System.out.println("Handle     : @" + user.handle());
-        System.out.println("Full Name  : " + user.fullName());
-        System.out.println("Email      : " + user.email());
-        System.out.println("Role       : " + user.role());
-        System.out.println("Registered : " + user.createdAt());
+        System.out.println("Handle      : @" + user.handle());
+        System.out.println("Full Name   : " + user.fullName());
+        System.out.println("Email       : " + user.email());
+        System.out.println("Role        : " + user.role());
+        System.out.println("Trust Score : " + formatSellerTrust(marketplace, user.handle()));
+        System.out.println("Registered  : " + user.createdAt());
+    }
+
+    void printReviews(String handle, Review.TrustScore score, List<Review> reviews) {
+        System.out.printf("%n--- Reviews for @%s ---%n", handle);
+        if (score.reviewCount() == 0) {
+            System.out.println("No reviews yet (" + score.completedDeals() + " completed deals).");
+            return;
+        }
+        System.out.printf(Locale.ROOT, "Average Rating: * %.1f / 5.0 (%d %s, %d completed %s)%n",
+                score.averageRating(),
+                score.reviewCount(),
+                score.reviewCount() == 1 ? "review" : "reviews",
+                score.completedDeals(),
+                score.completedDeals() == 1 ? "deal" : "deals");
+        for (Review review : reviews) {
+            String stars = "[" + "*".repeat(review.rating()) + ".".repeat(5 - review.rating()) + "]";
+            System.out.printf("  %s (%d/5) by @%s (Deal #%d) - \"%s\" [%s]%n",
+                    stars, review.rating(), review.reviewer(), review.offerId(),
+                    review.comment(), review.createdAt());
+        }
     }
 
     void printAnalyticsDashboard(MarketplaceAnalytics analytics) {
@@ -193,6 +231,14 @@ final class ConsoleInputOutput {
         System.out.print(message);
         System.out.flush();
         return input.nextLine();
+    }
+
+    void pause() {
+        System.out.print("\nPress Enter to continue...");
+        System.out.flush();
+        if (input.hasNextLine()) {
+            input.nextLine();
+        }
     }
 
     String prompt(String message) {

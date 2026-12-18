@@ -47,3 +47,17 @@ CREATE TABLE IF NOT EXISTS offers (
     FOREIGN KEY (target_id) REFERENCES listings (id),
     FOREIGN KEY (offered_id) REFERENCES listings (id)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id INT NOT NULL PRIMARY KEY,
+    offer_id INT NOT NULL,
+    reviewer VARCHAR(24) NOT NULL,
+    reviewee VARCHAR(24) NOT NULL,
+    rating TINYINT NOT NULL,
+    comment VARCHAR(300) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_review_once (offer_id, reviewer),
+    FOREIGN KEY (offer_id) REFERENCES offers (id),
+    FOREIGN KEY (reviewer) REFERENCES users (handle),
+    FOREIGN KEY (reviewee) REFERENCES users (handle)
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;

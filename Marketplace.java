@@ -48,23 +48,30 @@ public final class Marketplace {
     private final Map<String, User> users = new LinkedHashMap<>();
     private final Map<Integer, Listing> listings = new LinkedHashMap<>();
     private final MarketplaceOffers offers;
+    private final Map<Integer, Review> reviews = new LinkedHashMap<>();
     private AdminCredential adminCredential;
     private int lastListingId;
+    private int lastReviewId;
 
     public Marketplace() {
-        this(List.of(), List.of(), List.of(), null);
+        this(List.of(), List.of(), List.of(), null, List.of());
     }
 
     Marketplace(List<Listing> savedListings, List<Offer> savedOffers) {
-        this(List.of(), savedListings, savedOffers, null);
+        this(List.of(), savedListings, savedOffers, null, List.of());
     }
 
     Marketplace(List<User> savedUsers, List<Listing> savedListings, List<Offer> savedOffers) {
-        this(savedUsers, savedListings, savedOffers, null);
+        this(savedUsers, savedListings, savedOffers, null, List.of());
     }
 
     Marketplace(List<User> savedUsers, List<Listing> savedListings, List<Offer> savedOffers,
             AdminCredential adminCredential) {
+        this(savedUsers, savedListings, savedOffers, adminCredential, List.of());
+    }
+
+    Marketplace(List<User> savedUsers, List<Listing> savedListings, List<Offer> savedOffers,
+            AdminCredential adminCredential, List<Review> savedReviews) {
         this.adminCredential = adminCredential;
         for (User user : savedUsers) {
             if (users.putIfAbsent(user.handle(), user) != null) {
@@ -78,6 +85,13 @@ public final class Marketplace {
             lastListingId = Math.max(lastListingId, listing.id());
         }
         offers = new MarketplaceOffers(this, savedOffers);
+        for (Review review : savedReviews) {
+            offers.offer(review.offerId());
+            if (reviews.putIfAbsent(review.id(), review) != null) {
+                throw new IllegalArgumentException("Duplicate review ID " + review.id() + ".");
+            }
+            lastReviewId = Math.max(lastReviewId, review.id());
+        }
     }
 
     public static String studentHandle(String input) {
@@ -203,6 +217,68 @@ public final class Marketplace {
         return offers.decide(student, offerId, accept);
     }
 
+    public synchronized List<Offer> reviewableOffersFor(String student) {
+        String handle = studentHandle(student);
+        return offers.forStudent(handle).stream()
+                .filter(offer -> offer.status() == OfferStatus.ACCEPTED)
+                .filter(offer -> reviews.values().stream()
+                        .noneMatch(review -> review.offerId() == offer.id() && review.reviewer().equals(handle)))
+                .toList();
+    }
+
+    public synchronized Review submitReview(String reviewerHandle, int offerId, int rating, String comment) {
+        String reviewer = studentHandle(reviewerHandle);
+        Offer offer = offers.offer(offerId);
+        if (offer.status() != OfferStatus.ACCEPTED) {
+            throw new IllegalArgumentException("You can only review completed (accepted) deals.");
+        }
+        String owner = listing(offer.targetId()).owner();
+        String reviewee;
+        if (reviewer.equals(offer.requester())) {
+            reviewee = owner;
+        } else if (reviewer.equals(owner)) {
+            reviewee = offer.requester();
+        } else {
+            throw new IllegalArgumentException("You can only review deals you participated in.");
+        }
+        boolean alreadyReviewed = reviews.values().stream()
+                .anyMatch(existing -> existing.offerId() == offerId && existing.reviewer().equals(reviewer));
+        if (alreadyReviewed) {
+            throw new IllegalArgumentException("You have already reviewed Offer #" + offerId + ".");
+        }
+        Review review = new Review(lastReviewId + 1, offerId, reviewer, reviewee, rating,
+                comment, Instant.now().truncatedTo(ChronoUnit.SECONDS));
+        reviews.put(review.id(), review);
+        lastReviewId = review.id();
+        return review;
+    }
+
+    public synchronized List<Review> reviewsFor(String student) {
+        String handle = studentHandle(student);
+        return reviews.values().stream()
+                .filter(review -> review.reviewee().equals(handle))
+                .toList();
+    }
+
+    public synchronized Review.TrustScore trustScoreFor(String student) {
+        String handle = studentHandle(student);
+        List<Review> received = reviewsFor(handle);
+        double average = received.stream()
+                .mapToInt(Review::rating)
+                .average()
+                .orElse(0.0);
+        int sellerDeals = (int) listings.values().stream()
+                .filter(listing -> listing.owner().equals(handle))
+                .filter(listing -> listing.status() == Listing.Status.SOLD
+                        || listing.status() == Listing.Status.EXCHANGED)
+                .count();
+        int buyerPurchaseDeals = (int) offers.all().stream()
+                .filter(offer -> offer.status() == OfferStatus.ACCEPTED && !offer.isExchange())
+                .filter(offer -> offer.requester().equals(handle))
+                .count();
+        return new Review.TrustScore(average, received.size(), sellerDeals + buyerPurchaseDeals);
+    }
+
     synchronized void completeListings(int targetId, Integer offeredId) {
         Listing target = availableListing(targetId);
         if (offeredId == null) {
@@ -275,5 +351,9 @@ public final class Marketplace {
 
     synchronized List<Offer> allOffers() {
         return offers.all();
+    }
+
+    synchronized List<Review> allReviews() {
+        return List.copyOf(reviews.values());
     }
 }

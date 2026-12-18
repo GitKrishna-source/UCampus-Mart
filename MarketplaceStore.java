@@ -47,7 +47,7 @@ abstract class MarketplaceStore {
                     throw new IllegalArgumentException("Unsupported data format version.");
                 }
                 return new Marketplace(readUsers(data), readListings(data), readOffers(data),
-                        readAdminCredential(data));
+                        readAdminCredential(data), readReviews(data));
             } catch (NoSuchFileException exception) {
                 return new Marketplace();
             } catch (IllegalArgumentException exception) {
@@ -87,6 +87,7 @@ abstract class MarketplaceStore {
             writeUsers(data, marketplace.allUsers());
             writeListings(data, marketplace.allListings());
             writeOffers(data, marketplace.allOffers());
+            writeReviews(data, marketplace.allReviews());
             Path temporary = Files.createTempFile(dataFile.getParent(), "marketplace-", ".tmp");
             try {
                 try (var writer = Files.newBufferedWriter(temporary)) {
@@ -156,6 +157,21 @@ abstract class MarketplaceStore {
             }
         }
 
+        private static void writeReviews(Properties data, List<Review> reviews) {
+            data.setProperty("review.count", Integer.toString(reviews.size()));
+            for (int index = 0; index < reviews.size(); index++) {
+                Review review = reviews.get(index);
+                String key = "review." + index + ".";
+                data.setProperty(key + "id", Integer.toString(review.id()));
+                data.setProperty(key + "offerId", Integer.toString(review.offerId()));
+                data.setProperty(key + "reviewer", review.reviewer());
+                data.setProperty(key + "reviewee", review.reviewee());
+                data.setProperty(key + "rating", Integer.toString(review.rating()));
+                data.setProperty(key + "comment", review.comment());
+                data.setProperty(key + "createdAt", review.createdAt().toString());
+            }
+        }
+
         private static Marketplace.AdminCredential readAdminCredential(Properties data) {
             String hash = data.getProperty("admin.passwordHash");
             if (hash == null) {
@@ -221,6 +237,26 @@ abstract class MarketplaceStore {
                         Marketplace.OfferStatus.valueOf(required(data, key + "status"))));
             }
             return offers;
+        }
+
+        private static List<Review> readReviews(Properties data) {
+            if (data.getProperty("review.count") == null) {
+                return List.of();
+            }
+            int count = count(data, "review.count");
+            List<Review> reviews = new ArrayList<>();
+            for (int index = 0; index < count; index++) {
+                String key = "review." + index + ".";
+                reviews.add(new Review(
+                        Integer.parseInt(required(data, key + "id")),
+                        Integer.parseInt(required(data, key + "offerId")),
+                        required(data, key + "reviewer"),
+                        required(data, key + "reviewee"),
+                        Integer.parseInt(required(data, key + "rating")),
+                        required(data, key + "comment"),
+                        Instant.parse(required(data, key + "createdAt"))));
+            }
+            return reviews;
         }
 
         private static int count(Properties data, String key) {

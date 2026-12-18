@@ -65,11 +65,13 @@ final class DBConnection extends MarketplaceStore {
             Set<User> originalUsers = Set.copyOf(marketplace.allUsers());
             Set<Listing> originalListings = Set.copyOf(marketplace.allListings());
             Set<Marketplace.Offer> originalOffers = Set.copyOf(marketplace.allOffers());
+            Set<Review> originalReviews = Set.copyOf(marketplace.allReviews());
             T result = change.apply(marketplace);
             saveAdminCredential(connection, marketplace.adminCredential(), originalAdmin);
             saveUsers(connection, marketplace.allUsers(), originalUsers);
             saveListings(connection, marketplace.allListings(), originalListings);
             saveOffers(connection, marketplace.allOffers(), originalOffers);
+            saveReviews(connection, marketplace.allReviews(), originalReviews);
             return result;
         });
     }
@@ -115,7 +117,8 @@ final class DBConnection extends MarketplaceStore {
                     readUsers(connection),
                     readListings(connection),
                     readOffers(connection),
-                    readAdminCredential(connection));
+                    readAdminCredential(connection),
+                    readReviews(connection));
         } catch (IllegalArgumentException exception) {
             throw new SQLException("Invalid marketplace data. " + exception.getMessage(), exception);
         }
@@ -315,6 +318,28 @@ final class DBConnection extends MarketplaceStore {
         return offers;
     }
 
+    private static List<Review> readReviews(Connection connection) throws SQLException {
+        List<Review> reviews = new ArrayList<>();
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("""
+                     SELECT id, offer_id, reviewer, reviewee, rating, comment, created_at
+                     FROM reviews ORDER BY id
+                     """)) {
+            while (rows.next()) {
+                Timestamp createdAt = rows.getTimestamp("created_at");
+                reviews.add(new Review(
+                        rows.getInt("id"),
+                        rows.getInt("offer_id"),
+                        rows.getString("reviewer"),
+                        rows.getString("reviewee"),
+                        rows.getInt("rating"),
+                        rows.getString("comment"),
+                        createdAt == null ? Instant.EPOCH : createdAt.toInstant()));
+            }
+        }
+        return reviews;
+    }
+
     private static void saveAdminCredential(
             Connection connection,
             Marketplace.AdminCredential current,
@@ -420,6 +445,32 @@ final class DBConnection extends MarketplaceStore {
                 statement.setObject(4, offer.offeredId(), Types.INTEGER);
                 statement.setString(5, status);
                 statement.setString(6, status);
+                statement.addBatch();
+            }
+            statement.executeBatch();
+        }
+    }
+
+    private static void saveReviews(Connection connection, List<Review> reviews, Set<Review> original)
+            throws SQLException {
+        try (var statement = connection.prepareStatement("""
+                INSERT INTO reviews (id, offer_id, reviewer, reviewee, rating, comment, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE rating = ?, comment = ?
+                """)) {
+            for (Review review : reviews) {
+                if (original.contains(review)) {
+                    continue;
+                }
+                statement.setInt(1, review.id());
+                statement.setInt(2, review.offerId());
+                statement.setString(3, review.reviewer());
+                statement.setString(4, review.reviewee());
+                statement.setInt(5, review.rating());
+                statement.setString(6, review.comment());
+                statement.setTimestamp(7, Timestamp.from(review.createdAt()));
+                statement.setInt(8, review.rating());
+                statement.setString(9, review.comment());
                 statement.addBatch();
             }
             statement.executeBatch();
