@@ -6,13 +6,14 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.function.Function;
 
 abstract class MarketplaceStore {
-    static MarketplaceStore forFile(Path path) {
+    static MarketplaceStore forFile(Path path) {  
         return new FileStore(path);
     }
 
@@ -43,7 +44,7 @@ abstract class MarketplaceStore {
                 if (!VERSION.equals(required(data, "version"))) {
                     throw new IllegalArgumentException("Unsupported data format version.");
                 }
-                return new Marketplace(readListings(data), readOffers(data));
+                return new Marketplace(readUsers(data), readListings(data), readOffers(data));
             } catch (NoSuchFileException exception) {
                 return new Marketplace();
             } catch (IllegalArgumentException exception) {
@@ -74,6 +75,7 @@ abstract class MarketplaceStore {
         private void save(Marketplace marketplace) throws IOException {
             Properties data = new Properties();
             data.setProperty("version", VERSION);
+            writeUsers(data, marketplace.allUsers());
             writeListings(data, marketplace.allListings());
             writeOffers(data, marketplace.allOffers());
             Path temporary = Files.createTempFile(dataFile.getParent(), "marketplace-", ".tmp");
@@ -84,6 +86,21 @@ abstract class MarketplaceStore {
                 Files.move(temporary, dataFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } finally {
                 Files.deleteIfExists(temporary);
+            }
+        }
+
+        private static void writeUsers(Properties data, List<User> users) {
+            data.setProperty("user.count", Integer.toString(users.size()));
+            for (int index = 0; index < users.size(); index++) {
+                User user = users.get(index);
+                String key = "user." + index + ".";
+                data.setProperty(key + "handle", user.handle());
+                data.setProperty(key + "fullName", user.fullName());
+                data.setProperty(key + "email", user.email());
+                data.setProperty(key + "passwordHash", user.passwordHash());
+                data.setProperty(key + "passwordSalt", user.passwordSalt());
+                data.setProperty(key + "role", user.role().name());
+                data.setProperty(key + "createdAt", user.createdAt().toString());
             }
         }
 
@@ -119,6 +136,26 @@ abstract class MarketplaceStore {
                     data.setProperty(key + "offeredId", Integer.toString(offer.offeredId()));
                 }
             }
+        }
+
+        private static List<User> readUsers(Properties data) {
+            if (data.getProperty("user.count") == null) {
+                return List.of();
+            }
+            int count = count(data, "user.count");
+            List<User> users = new ArrayList<>();
+            for (int index = 0; index < count; index++) {
+                String key = "user." + index + ".";
+                users.add(new User(
+                        required(data, key + "handle"),
+                        required(data, key + "fullName"),
+                        required(data, key + "email"),
+                        required(data, key + "passwordHash"),
+                        required(data, key + "passwordSalt"),
+                        User.Role.valueOf(required(data, key + "role")),
+                        Instant.parse(required(data, key + "createdAt"))));
+            }
+            return users;
         }
 
         private static List<Listing> readListings(Properties data) {

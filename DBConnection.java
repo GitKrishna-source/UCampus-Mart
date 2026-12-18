@@ -3,7 +3,9 @@ import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -53,9 +55,11 @@ final class DBConnection extends MarketplaceStore {
         return inTransaction(connection -> {
             lockMarketplace(connection);
             Marketplace marketplace = readMarketplace(connection);
+            Set<User> originalUsers = Set.copyOf(marketplace.allUsers());
             Set<Listing> originalListings = Set.copyOf(marketplace.allListings());
             Set<Marketplace.Offer> originalOffers = Set.copyOf(marketplace.allOffers());
             T result = change.apply(marketplace);
+            saveUsers(connection, marketplace.allUsers(), originalUsers);
             saveListings(connection, marketplace.allListings(), originalListings);
             saveOffers(connection, marketplace.allOffers(), originalOffers);
             return result;
@@ -79,7 +83,11 @@ final class DBConnection extends MarketplaceStore {
                 throw exception;
             }
         } catch (SQLException exception) {
-            throw new IOException("MySQL (" + exception.getSQLState() + "): " + exception.getMessage(), exception);
+            String hint = "42S02".equals(exception.getSQLState())
+                    ? " Run database/schema.sql to create or update the required tables."
+                    : "";
+            throw new IOException("MySQL (" + exception.getSQLState() + "): " + exception.getMessage() + hint,
+                    exception);
         }
     }
 
@@ -95,10 +103,32 @@ final class DBConnection extends MarketplaceStore {
 
     private static Marketplace readMarketplace(Connection connection) throws SQLException {
         try {
-            return new Marketplace(readListings(connection), readOffers(connection));
+            return new Marketplace(readUsers(connection), readListings(connection), readOffers(connection));
         } catch (IllegalArgumentException exception) {
             throw new SQLException("Invalid marketplace data. " + exception.getMessage(), exception);
         }
+    }
+
+    private static List<User> readUsers(Connection connection) throws SQLException {
+        List<User> users = new ArrayList<>();
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("""
+                     SELECT handle, full_name, email, password_hash, password_salt, role, created_at
+                     FROM users ORDER BY created_at, handle
+                     """)) {
+            while (rows.next()) {
+                Timestamp createdAt = rows.getTimestamp("created_at");
+                users.add(new User(
+                        rows.getString("handle"),
+                        rows.getString("full_name"),
+                        rows.getString("email"),
+                        rows.getString("password_hash"),
+                        rows.getString("password_salt"),
+                        User.Role.valueOf(rows.getString("role")),
+                        createdAt == null ? Instant.EPOCH : createdAt.toInstant()));
+            }
+        }
+        return users;
     }
 
     private static List<Listing> readListings(Connection connection) throws SQLException {
@@ -130,6 +160,41 @@ final class DBConnection extends MarketplaceStore {
             }
         }
         return offers;
+    }
+
+    private static void saveUsers(Connection connection, List<User> users, Set<User> original)
+            throws SQLException {
+        try (var statement = connection.prepareStatement("""
+                INSERT INTO users (handle, full_name, email, password_hash, password_salt, role, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    full_name = ?,
+                    email = ?,
+                    password_hash = ?,
+                    password_salt = ?,
+                    role = ?
+                """)) {
+            for (User user : users) {
+                if (original.contains(user)) {
+                    continue;
+                }
+                String role = user.role().name();
+                statement.setString(1, user.handle());
+                statement.setString(2, user.fullName());
+                statement.setString(3, user.email());
+                statement.setString(4, user.passwordHash());
+                statement.setString(5, user.passwordSalt());
+                statement.setString(6, role);
+                statement.setTimestamp(7, Timestamp.from(user.createdAt()));
+                statement.setString(8, user.fullName());
+                statement.setString(9, user.email());
+                statement.setString(10, user.passwordHash());
+                statement.setString(11, user.passwordSalt());
+                statement.setString(12, role);
+                statement.addBatch();
+            }
+            statement.executeBatch();
+        }
     }
 
     private static void saveListings(Connection connection, List<Listing> listings, Set<Listing> original)

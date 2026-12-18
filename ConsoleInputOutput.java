@@ -14,31 +14,7 @@ final class ConsoleInputOutput {
     }
 
     String readMySqlPassword() {
-        String message = "MySQL password (press Enter if blank) > ";
-        if (terminal == null) {
-            System.out.print(message);
-            System.out.flush();
-            return input.nextLine();
-        }
-        char[] password = terminal.readPassword("%s", message);
-        if (password == null) {
-            throw new NoSuchElementException();
-        }
-        return new String(password);
-    }
-
-    String chooseStudent() {
-        while (true) {
-            String handle = prompt("Student handle (blank to exit) > ");
-            if (handle.isEmpty()) {
-                return "";
-            }
-            try {
-                return Marketplace.studentHandle(handle);
-            } catch (IllegalArgumentException exception) {
-                System.out.println(exception.getMessage());
-            }
-        }
+        return promptPassword("MySQL password (press Enter if blank) > ");
     }
 
     void showListings(List<Listing> listings, String emptyMessage) {
@@ -112,6 +88,28 @@ final class ConsoleInputOutput {
             throw new IllegalArgumentException("Enter a price such as 350 or 350.50.");
         }
         return new BigDecimal(amount);
+    }
+
+    void printUserProfile(User user) {
+        System.out.println("\n--- My Profile ---");
+        System.out.println("Handle     : @" + user.handle());
+        System.out.println("Full Name  : " + user.fullName());
+        System.out.println("Email      : " + user.email());
+        System.out.println("Role       : " + user.role());
+        System.out.println("Registered : " + user.createdAt());
+    }
+
+    String promptPassword(String message) {
+        if (terminal != null) {
+            char[] chars = terminal.readPassword("%s", message);
+            if (chars == null) {
+                throw new NoSuchElementException();
+            }
+            return new String(chars);
+        }
+        System.out.print(message);
+        System.out.flush();
+        return input.nextLine();
     }
 
     String prompt(String message) {

@@ -11,6 +11,47 @@ final class MarketplaceMenuActions {
         this.console = console;
     }
 
+    User login() throws IOException {
+        String handle = console.prompt("Student handle > ");
+        String password = console.promptPassword("Password > ");
+        User user = store.load().authenticateUser(handle, password);
+        System.out.printf("Welcome back, %s (@%s)!%n", user.fullName(), user.handle());
+        return user;
+    }
+
+    User register() throws IOException {
+        String handle = console.prompt("Choose student handle (1-24 letters/numbers/_/-) > ");
+        String fullName = console.prompt("Full name > ");
+        String email = console.prompt("Campus email > ");
+        String password = console.promptPassword("Password (min 6 characters) > ");
+        String confirm = console.promptPassword("Confirm password > ");
+        if (!password.equals(confirm)) {
+            throw new IllegalArgumentException("Passwords do not match.");
+        }
+        User user = store.update(marketplace -> marketplace.registerUser(handle, fullName, email, password));
+        System.out.printf("Account created! Logged in as %s (@%s).%n", user.fullName(), user.handle());
+        return user;
+    }
+
+    User showProfile(User currentUser) throws IOException {
+        User latest = store.load().user(currentUser.handle());
+        console.printUserProfile(latest);
+        String choice = console.prompt("Change password? (1. Yes  0. Back) > ");
+        if (!choice.equals("1")) {
+            return latest;
+        }
+        String currentPassword = console.promptPassword("Current password > ");
+        String newPassword = console.promptPassword("New password (min 6 characters) > ");
+        String confirm = console.promptPassword("Confirm new password > ");
+        if (!newPassword.equals(confirm)) {
+            throw new IllegalArgumentException("New passwords do not match.");
+        }
+        User updated = store.update(marketplace ->
+                marketplace.changePassword(latest.handle(), currentPassword, newPassword));
+        System.out.println("Password updated successfully.");
+        return updated;
+    }
+
     void browse() throws IOException {
         String query = console.prompt("Search by name or category (blank for all) > ");
         console.showListings(store.load().searchAvailable(query), "No available listings match your search.");

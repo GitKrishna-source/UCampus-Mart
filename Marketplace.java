@@ -1,4 +1,6 @@
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,15 +35,25 @@ public final class Marketplace {
         }
     }
 
+    private final Map<String, User> users = new LinkedHashMap<>();
     private final Map<Integer, Listing> listings = new LinkedHashMap<>();
     private final MarketplaceOffers offers;
     private int lastListingId;
 
     public Marketplace() {
-        this(List.of(), List.of());
+        this(List.of(), List.of(), List.of());
     }
 
     Marketplace(List<Listing> savedListings, List<Offer> savedOffers) {
+        this(List.of(), savedListings, savedOffers);
+    }
+
+    Marketplace(List<User> savedUsers, List<Listing> savedListings, List<Offer> savedOffers) {
+        for (User user : savedUsers) {
+            if (users.putIfAbsent(user.handle(), user) != null) {
+                throw new IllegalArgumentException("Duplicate user handle '" + user.handle() + "'.");
+            }
+        }
         for (Listing listing : savedListings) {
             if (listings.putIfAbsent(listing.id(), listing) != null) {
                 throw new IllegalArgumentException("Duplicate listing ID " + listing.id() + ".");
@@ -60,8 +72,63 @@ public final class Marketplace {
         return handle.toLowerCase(Locale.ROOT);
     }
 
+    public synchronized User registerUser(String handle, String fullName, String email, String rawPassword) {
+        String normalizedHandle = studentHandle(handle);
+        if (users.containsKey(normalizedHandle)) {
+            throw new IllegalArgumentException("Student handle '" + normalizedHandle + "' is already registered.");
+        }
+        String normalizedEmail = User.validEmail(email);
+        boolean emailExists = users.values().stream()
+                .anyMatch(existing -> existing.email().equals(normalizedEmail));
+        if (emailExists) {
+            throw new IllegalArgumentException("An account with email '" + normalizedEmail + "' already exists.");
+        }
+        PasswordHasher.validateRawPassword(rawPassword);
+        String salt = PasswordHasher.generateSalt();
+        String hash = PasswordHasher.hash(rawPassword, salt);
+        User user = new User(normalizedHandle, fullName, normalizedEmail, hash, salt,
+                User.Role.STUDENT, Instant.now().truncatedTo(ChronoUnit.SECONDS));
+        users.put(user.handle(), user);
+        return user;
+    }
+
+    public synchronized User authenticateUser(String handle, String rawPassword) {
+        String normalizedHandle = studentHandle(handle);
+        if (rawPassword == null || rawPassword.isBlank()) {
+            throw new IllegalArgumentException("Password is required.");
+        }
+        User user = users.get(normalizedHandle);
+        if (user == null || !PasswordHasher.verify(rawPassword, user.passwordHash(), user.passwordSalt())) {
+            throw new IllegalArgumentException("Invalid student handle or password.");
+        }
+        return user;
+    }
+
+    public synchronized User changePassword(String handle, String currentPassword, String newPassword) {
+        User existing = authenticateUser(handle, currentPassword);
+        PasswordHasher.validateRawPassword(newPassword);
+        if (currentPassword.equals(newPassword)) {
+            throw new IllegalArgumentException("New password must be different from your current password.");
+        }
+        String salt = PasswordHasher.generateSalt();
+        String hash = PasswordHasher.hash(newPassword, salt);
+        User updated = new User(existing.handle(), existing.fullName(), existing.email(),
+                hash, salt, existing.role(), existing.createdAt());
+        users.put(updated.handle(), updated);
+        return updated;
+    }
+
+    public synchronized User user(String handle) {
+        String normalizedHandle = studentHandle(handle);
+        User user = users.get(normalizedHandle);
+        if (user == null) {
+            throw new IllegalArgumentException("User '" + normalizedHandle + "' was not found.");
+        }
+        return user;
+    }
+
     public synchronized Listing postListing(String owner, String title, String category, String condition,
-                                            int ageMonths, Listing.Mode mode, BigDecimal price) {
+                                         int ageMonths, Listing.Mode mode, BigDecimal price) {
         Listing listing = new Listing(lastListingId + 1, studentHandle(owner), title, category,
                 condition, ageMonths, mode, price, Listing.Status.AVAILABLE);
         listings.put(listing.id(), listing);
@@ -139,6 +206,10 @@ public final class Marketplace {
             throw new IllegalArgumentException("Listing #" + id + " is no longer available.");
         }
         return listing;
+    }
+
+    synchronized List<User> allUsers() {
+        return List.copyOf(users.values());
     }
 
     synchronized List<Listing> allListings() {
